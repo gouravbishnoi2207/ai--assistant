@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>DocuBee – AI Document Assistant</title>
+<style>
+  :root{ --brown:#8B4513; --choco:#3E2723; --muted:#6B4F4F; --cream:#FAF3E0; --panel:#FFF7E6; }
+  *{ box-sizing:border-box }
+  body{ margin:0; font-family:system-ui, Segoe UI, Inter, Arial; background:var(--cream); color:var(--choco); }
+  .wrap{ max-width:1100px; margin:0 auto; padding:24px; }
+  header{ display:flex; align-items:center; justify-content:space-between; margin-bottom:16px; }
+  .brand{ display:flex; align-items:center; gap:10px }
+  .logo{ height:44px; width:44px; border-radius:14px; background:var(--brown); color:#fff; display:flex; align-items:center; justify-content:center; font-size:22px }
+  .card{ background:#fff; border-radius:16px; box-shadow:0 10px 30px rgba(0,0,0,.08); padding:18px; }
+  .grid{ display:grid; gap:18px }
+  .cols{ display:grid; grid-template-columns: 1.1fr .9fr; gap:18px }
+  @media (max-width: 940px){ .cols{ grid-template-columns: 1fr } }
+  label{ font-size:13px; color:var(--muted) }
+  input[type="text"], input[type="file"], select, textarea{
+    width:100%; padding:10px 12px; border:1px solid #ddd; border-radius:10px; font:inherit; outline:0; background:#fff;
+  }
+  textarea{ resize:vertical; min-height:140px }
+  .btn{ background:var(--brown); color:#fff; border:0; padding:10px 14px; border-radius:10px; cursor:pointer; font-weight:600 }
+  .btn.secondary{ background:#6B4F4F }
+  .muted{ color:var(--muted); font-size:13px }
+  .panel{ background:var(--panel); padding:12px; border-radius:10px }
+  .progress{ height:8px; background:#eee; border-radius:999px; overflow:hidden }
+  .bar{ height:100%; width:0; background:var(--brown); transition:width .25s }
+  .mono{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space:pre-wrap }
+  .small{ font-size:12px }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <div class="logo">🐝</div>
+        <div>
+          <div style="font-weight:700; font-size:20px">DocuBee</div>
+          <div class="muted">Buzz through documents. Understand everything.</div>
+        </div>
+      </div>
+    </header>
+
+    <div class="card grid">
+      <div class="cols">
+        <!-- LEFT: Input -->
+        <div class="grid">
+          <div class="panel small">
+            <strong>Demo note:</strong> put your <b>OpenAI API key</b> below (browser-only, for hackathon demo). For production, proxy this through your backend.
+          </div>
+
+          <div class="grid">
+            <label>OpenAI API Key</label>
+            <input id="apiKey" type="text" placeholder="sk-..." />
+          </div>
+
+          <div class="grid">
+            <label>Upload document (PDF or Image: PNG/JPG)</label>
+            <input id="fileInput" type="file" accept=".pdf,.png,.jpg,.jpeg" />
+          </div>
+
+          <div class="grid" style="grid-template-columns:1fr 1fr; gap:12px">
+            <div>
+              <label>Output language</label>
+              <select id="lang">
+                <option value="English" selected>English</option>
+                <option value="Hindi">Hindi</option>
+                <option value="Arabic">Arabic</option>
+                <option value="Spanish">Spanish</option>
+                <option value="French">French</option>
+              </select>
+            </div>
+            <div>
+              <label>Style / Reading level</label>
+              <select id="level">
+                <option value="very simple">Very Simple</option>
+                <option value="simple" selected>Simple</option>
+                <option value="professional">Professional</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid">
+            <label>Optional: “What to focus on?” (e.g., key steps, dates, names)</label>
+            <input id="focus" type="text" placeholder="Summarize steps and deadlines" />
+          </div>
+
+          <div class="grid">
+            <button id="processBtn" class="btn">Upload & Simplify</button>
+            <div class="progress"><div id="pbar" class="bar"></div></div>
+            <div id="status" class="muted small">Idle.</div>
+          </div>
+        </div>
+
+        <!-- RIGHT: Output -->
+        <div class="grid">
+          <div class="grid">
+            <label>Extracted raw text</label>
+            <textarea id="raw" placeholder="Extracted text appears here…" class="mono"></textarea>
+          </div>
+          <div class="grid">
+            <label>Simplified (translated) output</label>
+            <textarea id="out" placeholder="AI output appears here…" class="mono"></textarea>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap">
+            <button id="copyRaw" class="btn secondary">Copy raw</button>
+            <button id="copyOut" class="btn">Copy output</button>
+            <button id="downloadOut" class="btn secondary">Download .txt</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <p class="muted small" style="margin-top:12px">
+      PDFs parsed with PDF.js, images OCR’d with Tesseract.js. AI rewrite + translation via OpenAI Chat Completions.
+    </p>
+  </div>
+
+  <!-- PDF.js (text extraction for PDFs) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.5.136/pdf.min.mjs" type="module"></script>
+
+  <!-- Tesseract.js (OCR for images) -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+
+  <script type="module">
+    // PDF.js is module-based; we import its global (loaded above as module)
+    import * as pdfjs from "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.5.136/pdf.min.mjs";
+    pdfjs.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.5.136/pdf.worker.min.mjs";
+
+    // UI refs
+    const fileInput = document.getElementById('fileInput');
+    const apiKeyEl  = document.getElementById('apiKey');
+    const langEl    = document.getElementById('lang');
+    const levelEl   = document.getElementById('level');
+    const focusEl   = document.getElementById('focus');
+    const processBtn= document.getElementById('processBtn');
+    const rawEl     = document.getElementById('raw');
+    const outEl     = document.getElementById('out');
+    const pbar      = document.getElementById('pbar');
+    const statusEl  = document.getElementById('status');
+    const copyRaw   = document.getElementById('copyRaw');
+    const copyOut   = document.getElementById('copyOut');
+    const downloadOut = document.getElementById('downloadOut');
+
+    function setProgress(p, msg){
+      pbar.style.width = Math.max(0, Math.min(100, p)) + '%';
+      if (msg) statusEl.textContent = msg;
+    }
+
+    function readAsArrayBuffer(file){
+      return new Promise((res, rej) => {
+        const fr = new FileReader();
+        fr.onerror = rej;
+        fr.onload = () => res(fr.result);
+        fr.readAsArrayBuffer(file);
+      });
+    }
+
+    async function extractFromPDF(file){
+      setProgress(10, 'Reading PDF…');
+      const data = await readAsArrayBuffer(file);
+      const pdf = await pdfjs.getDocument({ data }).promise;
+      let full = '';
+      for (let p = 1; p <= pdf.numPages; p++){
+        setProgress(10 + (p/pdf.numPages)*40, Parsing page ${p}/${pdf.numPages}…);
+        const page = await pdf.getPage(p);
+        const textContent = await page.getTextContent();
+        const strings = textContent.items.map(i => i.str);
+        full += strings.join(' ') + '\n\n';
+      }
+      return full.trim();
+    }
+
+    async function extractFromImage(file){
+      setProgress(15, 'Running OCR on image…');
+      // Load multiple languages if you like: 'eng+hin+ara' (will load big data)
+      const lang = 'eng'; // keep light for demo; change to 'eng+hin+ara' if needed
+      const { data } = await Tesseract.recognize(file, lang, {
+        logger: m => {
+          if (m.status === 'recognizing text' && m.progress){
+            setProgress(15 + m.progress*45, OCR ${(m.progress*100).toFixed(0)}%…);
+          }
+        }
+      });
+      return (data && data.text || '').trim();
+    }
+
+    async function aiSimplifyTranslate(text, apiKey, targetLanguage, level, focus){
+      if (!apiKey){
+        // Fallback: very naive simplifier (no AI) – just for offline demo
+        return [*Local demo mode*]\n +
+               text
+                 .replace(/\s+/g,' ')
+                 .split(/(?<=[.!?])\s+/)
+                 .slice(0, 12)
+                 .map(s => s.trim())
+                 .join(' ') +
+               \n\n(Provide API key for real multilingual simplification.);
+      }
+
+      setProgress(70, 'Asking AI to simplify & translate…');
+
+      // OpenAI Chat Completions (adjust model if needed)
+      const resp = await fetch('https://api.openai.com/v1/chat/completions', {
+        method:'POST',
+        headers:{
+          'Content-Type':'application/json',
+          'Authorization':Bearer ${apiKey}
+        },
+        body: JSON.stringify({
+          model: 'gpt-4o-mini',  // use another available chat model if needed
+          messages: [
+            {
+              role:'system',
+              content: `You are DocuBee, an expert document assistant. 
+- Read the user text.
+- Output a simplified, clear version in the requested language (${targetLanguage}).
+- Keep critical facts, numbers, dates, and names.
+- Use ${level} tone.
+- If the user provided a focus, emphasize it.
+- Return only the rewritten text (no preface).`
+            },
+            {
+              role:'user',
+              content: Focus: ${focus || 'general clarity'}\n\n---\n${text}
+            }
+          ],
+          temperature: 0.4
+        })
+      });
+
+      if (!resp.ok){
+        const errText = await resp.text().catch(()=>String(resp.status));
+        throw new Error(OpenAI API error: ${resp.status} ${errText});
+      }
+      const data = await resp.json();
+      return data.choices?.[0]?.message?.content?.trim() || '(No content)';
+    }
+
+    function download(filename, text){
+      const blob = new Blob([text], {type:'text/plain;charset=utf-8'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = filename; a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    copyRaw.onclick = async () => { await navigator.clipboard.writeText(rawEl.value||''); };
+    copyOut.onclick = async () => { await navigator.clipboard.writeText(outEl.value||''); };
+    downloadOut.onclick = () => download('docubee-output.txt', outEl.value||'');
+
+    processBtn.onclick = async () => {
+      try{
+        const file = fileInput.files?.[0];
+        if (!file){ alert('Please choose a PDF or image.'); return; }
+
+        rawEl.value = ''; outEl.value = ''; setProgress(0, 'Starting…');
+
+        const isPDF = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+        const text = isPDF ? await extractFromPDF(file) : await extractFromImage(file);
+        rawEl.value = text || '(No text extracted)';
+        setProgress(65, 'Text extracted.');
+
+        const apiKey = apiKeyEl.value.trim();
+        const language = langEl.value;
+        const level = levelEl.value;
+        const focus = focusEl.value.trim();
+
+        const simplified = await aiSimplifyTranslate(text, apiKey, language, level, focus);
+        outEl.value = simplified;
+        setProgress(100, 'Done ✔');
+      } catch (e){
+        console.error(e);
+        statusEl.textContent = e.message || String(e);
+        setProgress(100);
+      }
+    };
+
+    // Helpful dev hints in console
+    console.log('%cDocuBee','color:#8B4513;font-weight:bold','AI Assistant ready. For production, move the OpenAI call to your backend.');
+  </script>
+</body>
+</html>
